@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>听与说</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b3b6f"/>
+      <stop offset="1" stop-color="#2b6cb0"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8fd3ff"/>
+      <stop offset="1" stop-color="#e6f4ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#bg)"/>
+  <!-- 耳朵 -->
+  <path d="M34 52c0-14 11-25 25-25s25 11 25 25c0 10-4 16-10 21-4 3-6 7-6 12 0 9-6 15-14 15-7 0-12-4-14-10"
+        fill="none" stroke="#e6f4ff" stroke-width="7" stroke-linecap="round"/>
+  <path d="M47 57c0-7 5-12 12-12s12 5 12 12c0 5-2 7-5 10-2 2-2 4-2 6"
+        fill="none" stroke="#8fd3ff" stroke-width="5" stroke-linecap="round"/>
+  <!-- 声波 -->
+  <path d="M92 48c6 8 6 24 0 32" fill="none" stroke="url(#wave)" stroke-width="6" stroke-linecap="round"/>
+  <path d="M102 38c10 12 10 40 0 52" fill="none" stroke="url(#wave)" stroke-width="6" stroke-linecap="round" opacity="0.75"/>
+</svg>

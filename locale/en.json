@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Listen and speak",
+    "description": "Gives the agent a microphone and a speaker: record a stretch of speech, turn it into text with a local Whisper model, and speak replies out loud with a local TTS engine. The settings page lets you pick the microphone, switch voices, and try both.",
+    "detail": "docs/DETAIL.md"
+  }
+}

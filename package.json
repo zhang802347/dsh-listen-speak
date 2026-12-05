@@ -1,0 +1,66 @@
+{
+  "name": "dsh-listen-speak",
+  "version": "1.0.0",
+  "description": "听与说：给 DSH 的 agent 装耳朵和嘴。本机麦克风听写、CosyVoice / Breeze / 云端 TTS、流式对讲、声音克隆。",
+  "type": "module",
+  "license": "MIT",
+  "author": "zf",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zhang802347/dsh-listen-speak.git"
+  },
+  "homepage": "https://github.com/zhang802347/dsh-listen-speak#readme",
+  "bugs": {
+    "url": "https://github.com/zhang802347/dsh-listen-speak/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "voice",
+    "microphone",
+    "whisper",
+    "tts",
+    "cosyvoice",
+    "voice-clone",
+    "听与说",
+    "dsh-plugin"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "python",
+    "scripts",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "install.ps1"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node test/smoke.mjs"
+  }
+}
+

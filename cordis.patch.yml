@@ -1,0 +1,18 @@
+# dsh-listen-speak 组合包补丁：把「听与说」插件行插入 profile。
+#
+# 配置都可以不写，插件会按本机情况自己找 FFmpeg / Python / 模型；
+# 换机器时再用自己 profile 的 cordis.patch.yml 覆盖这一行的 config：
+#
+#   - id: listen-speak
+#     name: 'dsh-listen-speak'
+#     config:
+#       ffmpegPath: 'D:\tools\ffmpeg\bin\ffmpeg.exe'
+#       asrPython: 'C:\Python311\python.exe'
+#       asrModel: large-v3-turbo
+#       ttsPython: 'D:\breeze-tts\.venv\Scripts\python.exe'
+#       ttsModel: 'D:\breeze-tts\models\breeze-tts-2'
+#
+- insert:
+    - id: listen-speak
+      name: 'dsh-listen-speak'
+      config: {}
