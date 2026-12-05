@@ -1,6 +1,6 @@
 {
   "name": "dsh-listen-speak",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "听与说：给 DSH 的 agent 装耳朵和嘴。本机麦克风听写、CosyVoice / Breeze / 云端 TTS、流式对讲、声音克隆。",
   "type": "module",
   "license": "MIT",
@@ -63,4 +63,5 @@
     "test": "node test/smoke.mjs"
   }
 }
+
 
