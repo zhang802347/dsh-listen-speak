@@ -140,6 +140,10 @@ window.__ModuleLoader__.load({
       const [cloneWav, setCloneWav] = React.useState('');
       const [cloneInfo, setCloneInfo] = React.useState('');
       const [showCloud, setShowCloud] = React.useState(false);
+      const [speakers, setSpeakers] = React.useState([]);
+      const [recognitions, setRecognitions] = React.useState([]);
+      const [spkName, setSpkName] = React.useState('');
+      const [spkBusy, setSpkBusy] = React.useState('');
 
       const load = React.useCallback(async () => {
         try {
@@ -816,6 +820,173 @@ window.__ModuleLoader__.load({
           )
         : null;
 
+      // 认人小窗的数据，2.5 秒拉一次。
+      React.useEffect(() => {
+        let alive = true;
+        const tick = async () => {
+          try {
+            const data = await api('/speakers');
+            if (!alive) return;
+            setSpeakers(data.speakers || []);
+            setRecognitions(data.recognitions || []);
+          } catch {
+            /* 没开也没关系 */
+          }
+        };
+        tick();
+        const timer = setInterval(tick, 2500);
+        return () => {
+          alive = false;
+          clearInterval(timer);
+        };
+      }, []);
+
+      const enrollSpeaker = async () => {
+        if (!spkName.trim()) return;
+        setSpkBusy('enroll');
+        setError('');
+        try {
+          await api('/speakers/enroll', {
+            method: 'POST',
+            body: JSON.stringify({ name: spkName.trim(), seconds: 8 }),
+          });
+          setSpkName('');
+        } catch (failure) {
+          setError(String(failure.message ?? failure));
+        } finally {
+          setSpkBusy('');
+        }
+      };
+
+      const reinforce = async (id, index) => {
+        try {
+          await api('/speakers/reinforce', {
+            method: 'POST',
+            body: JSON.stringify({ id, index }),
+          });
+        } catch (failure) {
+          setError(String(failure.message ?? failure));
+        }
+      };
+
+      const dropSpeaker = async (id) => {
+        try {
+          await api('/speakers/remove', { method: 'POST', body: JSON.stringify({ id }) });
+        } catch (failure) {
+          setError(String(failure.message ?? failure));
+        }
+      };
+
+      const speakName = (entry) => {
+        if (entry?.best?.name && !entry.none) return `${entry.best.name}（${entry.best.score}）`;
+        return '没认出来';
+      };
+
+      const timeText = (time) => {
+        const date = new Date(time);
+        return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+      };
+
+      const speakerRow = (entry, index) =>
+        h(
+          'div',
+          {
+            key: `${entry.time}-${index}`,
+            style: {
+              display: 'grid',
+              gap: 4,
+              padding: '6px 8px',
+              border: '1px solid var(--dsw-alias-border-l1)',
+              borderRadius: 8,
+              fontSize: 12,
+            },
+          },
+          h(
+            'div',
+            { style: { ...row, justifyContent: 'space-between' } },
+            h('span', null, `${timeText(entry.time)} · ${speakName(entry)}`),
+            h('span', { style: label }, entry.text || ''),
+          ),
+          entry.ambiguous && entry.best && entry.second
+            ? h(
+                'div',
+                { style: row },
+                h('span', { style: label }, '这句更像：'),
+                h(
+                  'button',
+                  { style: button, onClick: () => reinforce(entry.best.id, index) },
+                  `${entry.best.name}（${entry.best.score}）`,
+                ),
+                h(
+                  'button',
+                  { style: button, onClick: () => reinforce(entry.second.id, index) },
+                  `${entry.second.name}（${entry.second.score}）`,
+                ),
+                h('span', { style: label }, '点了就记住，下次更准'),
+              )
+            : null,
+        );
+
+      const speakersPanel = settings
+        ? h(
+            'div',
+            { style: panel },
+            h(
+              'div',
+              { style: { ...row, justifyContent: 'space-between' } },
+              h('strong', { style: { fontSize: 13 } }, '已识别人声'),
+              h('span', { style: label }, `声纹库 ${speakers.length} 人`),
+            ),
+            h(
+              'div',
+              { style: row },
+              h('input', {
+                style: { ...field, flex: 1, minWidth: 140 },
+                placeholder: '录一个声音：先写下名字',
+                value: spkName,
+                onChange: (event) => setSpkName(event.target.value),
+              }),
+              h(
+                'button',
+                { style: primary, disabled: spkBusy === 'enroll' || !spkName.trim(), onClick: enrollSpeaker },
+                spkBusy === 'enroll' ? '在录 8 秒…' : '录 8 秒存声纹',
+              ),
+            ),
+            speakers.length > 0
+              ? h(
+                  'div',
+                  { style: row },
+                  speakers.map((speaker) =>
+                    h(
+                      'span',
+                      { key: speaker.id, style: chip },
+                      `${speaker.name} · ${speaker.samples}`,
+                      h(
+                        'button',
+                        {
+                          style: {
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--dsw-alias-state-error-primary)',
+                            cursor: 'pointer',
+                            padding: '0 0 0 6px',
+                            fontSize: 12,
+                          },
+                          onClick: () => dropSpeaker(speaker.id),
+                        },
+                        '×',
+                      ),
+                    ),
+                  ),
+                )
+              : h('span', { style: label }, '还没有人。录 8 秒，写上名字，就是一份底。'),
+            recognitions.length > 0
+              ? h('div', { style: { display: 'grid', gap: 6, maxHeight: 220, overflow: 'auto' } },
+                  recognitions.slice(0, 6).map((entry, index) => speakerRow(entry, index)))
+              : h('span', { style: label }, '最近没有说话记录。'),
+          )
+        : null;
+
       const version = h(
         'div',
         { style: { display: 'grid', gap: 4 } },
@@ -867,6 +1038,7 @@ window.__ModuleLoader__.load({
         ),
         clonePanel,
         cloudPanel,
+        speakersPanel,
         version,
       );
     }

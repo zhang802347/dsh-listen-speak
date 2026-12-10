@@ -291,13 +291,15 @@ export function apply(ctx, config) {
           seconds: { type: 'number' },
           elapsedSeconds: { type: 'number' },
           device: { type: 'string' },
+          voice: { type: 'object' },
           hint: { type: 'string' },
         },
       },
       render: (_args, value) => {
         if (!value?.ok) return text(`没听见：${value?.hint ?? '未知原因'}`);
         if (!value.text) return text('录到了，但没听出人话。');
-        return text(`听见：${value.text}`);
+        const who = value.voice?.best?.name && !value.voice.none ? `（${value.voice.best.name}）` : '';
+        return text(`听见${who}：${value.text}`);
       },
     },
     isConcurrencySafe: () => false,
@@ -306,6 +308,62 @@ export function apply(ctx, config) {
       const value = await engine.listen({
         seconds: args.seconds === undefined ? undefined : asNumber(args.seconds, cfg.recordSeconds),
         untilSilence: args.untilSilence,
+        device: asString(args.device),
+        language: asString(args.language),
+      });
+      return plain(value);
+    },
+    timeoutMs: cfg.asrTimeoutMs + 90_000,
+  };
+
+  const earChat = {
+    name: 'ear_chat',
+    description:
+      '对话用的一听：等你开口，说完就断（默认静下来 0.6 秒），把这一句转成字交回来。比 ear_listen 断得干脆、等的上限长（默认 20 秒），适合一轮一轮地聊——你回完话，再调它听下一句。',
+    parameters: {
+      type: 'object',
+      properties: {
+        seconds: {
+          type: 'number',
+          description: '最多等多久（秒），默认 20。到这个时间还没人开口就空手回来。',
+        },
+        silenceMs: {
+          type: 'number',
+          description: '静多久算说完，默认 600 毫秒；说得慢的人可以调到 900。',
+        },
+        device: {
+          type: 'string',
+          description: '麦克风名字，省略用默认那只。',
+        },
+        language: { type: 'string', description: `语言代码，默认 ${cfg.language}。` },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          ok: { type: 'boolean' },
+          text: { type: 'string' },
+          seconds: { type: 'number' },
+          device: { type: 'string' },
+          voice: { type: 'object' },
+          hint: { type: 'string' },
+        },
+      },
+      render: (_args, value) => {
+        if (!value?.ok) return text(`没听见：${value?.hint ?? '未知原因'}`);
+        if (!value.text) return text('这轮没听到人说话。');
+        const who = value.voice?.best?.name && !value.voice.none ? `（${value.voice.best.name}）` : '';
+        return text(`听见${who}：${value.text}`);
+      },
+    },
+    isConcurrencySafe: () => false,
+    async execute(rawArgs) {
+      const args = rawArgs ?? {};
+      const value = await engine.listen({
+        untilSilence: true,
+        seconds: clamp(asNumber(args.seconds, 20), 3, cfg.maxRecordSeconds),
+        silenceMs: clamp(asNumber(args.silenceMs, 600), 200, 3000),
         device: asString(args.device),
         language: asString(args.language),
       });
@@ -422,6 +480,7 @@ export function apply(ctx, config) {
   const disposers = [
     ctx.tools.register(earDevices),
     ctx.tools.register(earListen),
+    ctx.tools.register(earChat),
     ctx.tools.register(mouthSpeak),
     ctx.tools.register(earHealth),
   ];
@@ -770,6 +829,86 @@ export function apply(ctx, config) {
           if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
           engine.requestVoiceStop();
           send(res, 200, { stopped: true });
+        },
+      },
+      {
+        name: 'listen-speak-speakers',
+        kind: 'exact',
+        path: '/listen-speak/api/speakers',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return;
+          if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
+          send(res, 200, { speakers: engine.speakers(), recognitions: engine.recentRecognitions() });
+        },
+      },
+      {
+        name: 'listen-speak-speakers-enroll',
+        kind: 'exact',
+        path: '/listen-speak/api/speakers/enroll',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return;
+          if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
+          try {
+            const body = await readJson(req);
+            const wavPath = asString(body.wavPath);
+            const result = wavPath
+              ? await engine.enrollFromWav({ name: body.name, wavPath })
+              : await engine.enrollFromMic({ name: body.name, seconds: asNumber(body.seconds, 8) });
+            send(res, 200, result);
+          } catch (error) {
+            fail(res, error);
+          }
+        },
+      },
+      {
+        name: 'listen-speak-speakers-reinforce',
+        kind: 'exact',
+        path: '/listen-speak/api/speakers/reinforce',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return;
+          if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
+          try {
+            const body = await readJson(req);
+            const wavPath = asString(body.wavPath);
+            const result = wavPath
+              ? await engine.reinforceFromWav({ id: asString(body.id), wavPath })
+              : engine.reinforceLast(asString(body.id), asNumber(body.index, 0));
+            send(res, 200, result);
+          } catch (error) {
+            fail(res, error);
+          }
+        },
+      },
+      {
+        name: 'listen-speak-speakers-remove',
+        kind: 'exact',
+        path: '/listen-speak/api/speakers/remove',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return;
+          if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
+          try {
+            const body = await readJson(req);
+            send(res, 200, engine.removeSpeakerVoice(asString(body.id)));
+          } catch (error) {
+            fail(res, error);
+          }
+        },
+      },
+      {
+        name: 'listen-speak-speakers-test',
+        kind: 'exact',
+        path: '/listen-speak/api/speakers/test',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return;
+          if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
+          try {
+            const body = await readJson(req);
+            const wavPath = asString(body.wavPath);
+            if (!wavPath) return send(res, 400, { error: '给个 wavPath。' });
+            send(res, 200, await engine.testVoice(wavPath));
+          } catch (error) {
+            fail(res, error);
+          }
         },
       },
       {
