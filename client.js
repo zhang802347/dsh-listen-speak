@@ -63,6 +63,18 @@ window.__ModuleLoader__.load({
       speaking: { label: '在说', color: 'var(--dsw-alias-brand-primary)' },
     };
 
+    const EMOTION = {
+      angry: '生气',
+      disgusted: '嫌弃',
+      fearful: '害怕',
+      happy: '开心',
+      neutral: '平静',
+      other: '说不上',
+      sad: '难过',
+      surprised: '惊讶',
+      unknown: '听不出',
+    };
+
     function statusText(status) {
       const item = STATUS[status?.state] || STATUS.idle;
       const seconds = Math.floor((status?.elapsedMs || 0) / 1000);
@@ -140,6 +152,8 @@ window.__ModuleLoader__.load({
       const [cloneWav, setCloneWav] = React.useState('');
       const [cloneInfo, setCloneInfo] = React.useState('');
       const [showCloud, setShowCloud] = React.useState(false);
+      const [showChangelog, setShowChangelog] = React.useState(false);
+      const [changelog, setChangelog] = React.useState('');
       const [speakers, setSpeakers] = React.useState([]);
       const [recognitions, setRecognitions] = React.useState([]);
       const [spkName, setSpkName] = React.useState('');
@@ -882,6 +896,24 @@ window.__ModuleLoader__.load({
         return '没认出来';
       };
 
+      const emotionText = (entry) => {
+        const label = entry?.emotion?.label;
+        if (!label) return '';
+        return EMOTION[label] || label;
+      };
+
+      const openChangelog = async () => {
+        const next = !showChangelog;
+        setShowChangelog(next);
+        if (next && !changelog) {
+          try {
+            setChangelog((await api('/changelog')).text || '');
+          } catch {
+            setChangelog('读不到更新说明。');
+          }
+        }
+      };
+
       const timeText = (time) => {
         const date = new Date(time);
         return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
@@ -904,7 +936,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { ...row, justifyContent: 'space-between' } },
-            h('span', null, `${timeText(entry.time)} · ${speakName(entry)}`),
+            h('span', null, `${timeText(entry.time)} · ${speakName(entry)}${emotionText(entry) ? ` · ${emotionText(entry)}` : ''}`),
             h('span', { style: label }, entry.text || ''),
           ),
           entry.ambiguous && entry.best && entry.second
@@ -987,6 +1019,40 @@ window.__ModuleLoader__.load({
           )
         : null;
 
+      const changelogPanel = settings
+        ? h(
+            'div',
+            { style: panel },
+            h(
+              'div',
+              { style: { ...row, justifyContent: 'space-between' } },
+              h('strong', { style: { fontSize: 13 } }, '更新说明'),
+              h(
+                'button',
+                { style: button, onClick: openChangelog },
+                showChangelog ? '收起' : '展开',
+              ),
+            ),
+            h('span', { style: label }, '反馈、提问、报 bug：QQ 群 528109591'),
+            showChangelog
+              ? h(
+                  'pre',
+                  {
+                    style: {
+                      whiteSpace: 'pre-wrap',
+                      fontSize: 12,
+                      margin: 0,
+                      maxHeight: 260,
+                      overflow: 'auto',
+                      color: 'var(--dsw-alias-label-secondary)',
+                    },
+                  },
+                  changelog || '读取中…',
+                )
+              : null,
+          )
+        : null;
+
       const version = h(
         'div',
         { style: { display: 'grid', gap: 4 } },
@@ -1039,6 +1105,7 @@ window.__ModuleLoader__.load({
         clonePanel,
         cloudPanel,
         speakersPanel,
+        changelogPanel,
         version,
       );
     }

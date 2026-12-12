@@ -10,8 +10,9 @@
  * 设置面板（client.js）挂在「设置 → 插件 → 听与说」的页面里，通过下面四条
  * 本机路由读写同一套能力；面板改的值落到 ~/.dsh-listen-speak/settings.json。
  */
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { ListeningEngine } from './lib/engine.js';
 
@@ -906,6 +907,21 @@ export function apply(ctx, config) {
             const wavPath = asString(body.wavPath);
             if (!wavPath) return send(res, 400, { error: '给个 wavPath。' });
             send(res, 200, await engine.testVoice(wavPath));
+          } catch (error) {
+            fail(res, error);
+          }
+        },
+      },
+      {
+        name: 'listen-speak-changelog',
+        kind: 'exact',
+        path: '/listen-speak/api/changelog',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return;
+          if (req.method !== 'GET') return send(res, 405, { error: 'method not allowed' });
+          try {
+            const path = fileURLToPath(new URL('./CHANGELOG.md', import.meta.url));
+            send(res, 200, { text: readFileSync(path, 'utf8') });
           } catch (error) {
             fail(res, error);
           }
