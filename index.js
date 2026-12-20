@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ListeningEngine } from './lib/engine.js';
+import { toneSpeed, withToneHint } from './lib/tone.js';
 
 export const name = 'listen-speak';
 export const inject = ['tools'];
@@ -76,12 +77,15 @@ function logVoice(settingsFile, event, extra = {}) {
  * @returns {{reply: string, interrupted: boolean, seconds: number, voice: string}}
  */
 async function streamVoiceTurn({ controller, engine, sessionId, text, options }) {
+  const tone = engine.config.toneAdapt !== false ? options.tone || null : null;
   const speaker = await engine.openStreamSpeaker({
     engine: asString(options.engine) || undefined,
     voiceId: asString(options.voiceId) || undefined,
     bargeIn: options.bargeIn !== false,
     play: options.play !== false,
+    speedScale: toneSpeed(tone),
   });
+  const promptText = withToneHint(text, tone);
 
   const abort = new AbortController();
   const watchdog = setTimeout(() => abort.abort(), 300_000);
@@ -104,7 +108,7 @@ async function streamVoiceTurn({ controller, engine, sessionId, text, options })
         requestId: `voice-${Date.now().toString(36)}`,
         sessionId,
         mode: 'queue',
-        content: [{ type: 'text', text }],
+        content: [{ type: 'text', text: promptText }],
         clientTimeZone: 'Asia/Shanghai',
       },
       AbortSignal.timeout(20_000),
@@ -792,7 +796,7 @@ export function apply(ctx, config) {
                 engine,
                 sessionId,
                 text: heard.text,
-                options: body,
+                options: { ...body, tone: heard.voice?.emotion || null },
               });
               turns.push({ spoken: true, transcript: heard.text, ...result });
               logVoice(engine.settingsFile, 'answer', {
@@ -1027,7 +1031,7 @@ export function apply(ctx, config) {
                 requestId: `voice-${Date.now().toString(36)}`,
                 sessionId,
                 mode: 'queue',
-                content: [{ type: 'text', text: heard.text }],
+                content: [{ type: 'text', text: withToneHint(heard.text, heard.voice?.emotion) }],
                 clientTimeZone: 'Asia/Shanghai',
               },
               AbortSignal.timeout(20_000),

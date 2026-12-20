@@ -967,6 +967,16 @@ window.__ModuleLoader__.load({
               'div',
               { style: { ...row, justifyContent: 'space-between' } },
               h('strong', { style: { fontSize: 13 } }, '已识别人声'),
+              h(
+                'label',
+                { style: { ...row, ...label, cursor: 'pointer' } },
+                h('input', {
+                  type: 'checkbox',
+                  checked: settings.toneAdapt !== false,
+                  onChange: (event) => save({ toneAdapt: event.target.checked }),
+                }),
+                '让语气影响回话',
+              ),
               h('span', { style: label }, `声纹库 ${speakers.length} 人`),
             ),
             h(
