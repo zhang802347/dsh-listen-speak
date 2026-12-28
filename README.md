@@ -114,7 +114,7 @@ python -m venv .venv
 
 ## 许可
 
-代码 MIT，见 `LICENSE`。模型和音色各有各的许可，跟本插件分开。
+代码采用 MIT + NO CLAUDE License（MITNC-1.0），见 `LICENSE`。模型和音色各有各的许可，跟本插件分开。
 
 ## 反馈
 
