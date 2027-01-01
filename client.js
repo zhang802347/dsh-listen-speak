@@ -59,6 +59,7 @@ window.__ModuleLoader__.load({
     const STATUS = {
       idle: { label: '待机', color: 'var(--dsw-alias-state-idle-primary)' },
       listening: { label: '在听', color: 'var(--dsw-alias-state-success-primary)' },
+      standby: { label: '等唤醒词', color: 'var(--dsw-alias-state-success-primary)' },
       thinking: { label: '在想', color: 'var(--dsw-alias-state-warn-primary)' },
       speaking: { label: '在说', color: 'var(--dsw-alias-brand-primary)' },
     };
@@ -334,7 +335,17 @@ window.__ModuleLoader__.load({
       };
 
       const hangup = async () => {
-        await api('/converse-stream/stop', { method: 'POST', body: '{}' }).catch(() => {});
+        await api('/converse-stream/stop', { method: 'POST', body: '{}' }).catch(e => setError(e.message));
+      };
+
+      const testWake = async () => {
+        setBusy('wake');
+        setError('');
+        try {
+          const result = await api('/wake-test', { method: 'POST', body: '{}' });
+          setHeard(result.matched ? '唤醒词匹配成功（测试未接通）' : '未匹配，请单独喊一次名字。');
+        } catch (e) { setError(e.message); }
+        finally { setBusy(''); }
       };
 
       const recordReference = async () => {
@@ -560,7 +571,7 @@ window.__ModuleLoader__.load({
               h('span', { style: label }, '秒'),
               h(
                 'button',
-                { style: primary, disabled: busy === 'listen', onClick: listen },
+                { style: primary, disabled: Boolean(busy || status.inCall), onClick: listen },
                 busy === 'listen' ? '在听…' : '听我一句',
               ),
               h(
@@ -579,10 +590,10 @@ window.__ModuleLoader__.load({
               ),
               h(
                 'button',
-                { style: primary, disabled: busy === 'converse', onClick: converse },
-                busy === 'converse' ? '通话中' : '呼叫',
+                { style: primary, disabled: Boolean(busy || status.inCall), onClick: converse },
+                busy === 'converse' || status.inCall ? '通话中' : '呼叫',
               ),
-              busy === 'converse'
+              busy === 'converse' || status.inCall || busy === 'wake'
                 ? h(
                     'button',
                     {
@@ -593,10 +604,28 @@ window.__ModuleLoader__.load({
                       },
                       onClick: hangup,
                     },
-                    '挂断',
+                    busy === 'wake' ? '停止测试' : '挂断',
                   )
                 : null,
             ),
+            h('div', { style: row },
+              h('label', { style: row }, h('input', {
+                type: 'checkbox', checked: status.wakeEnabled ?? settings.wakeEnabled,
+                onChange: e => save({ wakeEnabled: e.target.checked }),
+              }), '待机监听'),
+              h('input', { style: { ...field, flex: 1, minWidth: 140 }, 'aria-label': '唤醒词',
+                key: settings.wakeWords, defaultValue: settings.wakeWords,
+                onBlur: e => {
+                  const value = e.target.value;
+                  e.target.value = settings.wakeWords;
+                  if (value !== settings.wakeWords) save({ wakeWords: value });
+                },
+              }),
+              h('button', { style: button, disabled: Boolean(busy || status.inCall), onClick: testWake },
+                busy === 'wake' ? '请喊名字…' : '测试唤醒词')),
+            h('div', { style: label }, '每个名字 2–16 字，用顿号分隔。单独喊名字，听到提示音再说。测试只听一次，不接通。'),
+            h('div', { style: label }, '开启后关闭面板仍在本地听，重启也保留。接通后按所选耳朵转写并发到会话；说「挂断」回到待机，取消勾选才关闭监听。'),
+            status.wakeError && h('div', { role: 'alert' }, status.wakeError),
             h('div', {
               style: {
                 ...field,

@@ -1,137 +1,45 @@
-# 听与说
+# 听与说 1.4.0 · 操作与配置
 
-## 它做什么
+## 先试一轮
 
-给 agent 装一只耳朵和一张嘴，全部在本机跑：
+Windows 上准备 Node 22+、DSH Web、带 DirectShow 的 FFmpeg、可用麦克风和扬声器。插件不打包 Python、模型、音色服务。安装后在侧栏「听」或设置 → 插件 → 听与说中，选麦克风、Windows 中文音色，先「念出来」，再「听我一句」。没准备好模型时先别开常驻。`ear_devices` 查设备；`ear_health` 查 FFmpeg、Python、播放器、设备及可选服务，**不等于模型下载或云端鉴权成功**。
 
-- **听**：用麦克风录一段话，经 FFmpeg 存成 16 kHz 单声道，交给本机的 faster-whisper 转成文字。
-- **说**：把文字交给本机的 Breeze TTS 合成语音，从默认音箱放出来。
-- **看设备**：列出系统认到的麦克风，挑一个默认的。
-- **自检**：把 FFmpeg、Python、Whisper、麦克风、播放器、语音服务逐项查一遍。
+1. 选「对话发到」：按标题搜索，存为 `voiceSessionId`，留空在接通时选最近活跃会话。建议专用低权限会话。点「呼叫」手动开始；不需要唤醒词。
+2. 要免手动，先点「测试唤醒词」，等状态灯亮，8 秒内独立喊名字。只测一次，不接通。打开「待机监听」后不用留在面板；此开关会保存，下次启动 Web 插件仍有效。
+3. 单独说「鲸鱼娘」或「嘿，小鲸，在吗」，停一下。**提示音响完、状态变成在听再问**；「小鲸今天天气怎样」不会接通。名字本身不作为问题。看状态灯区分等唤醒词、在听、在想、在说。接通后听一句 → 转写 → 发到所选会话 → 只读助手正文流 → 继续听。
+4. 说「挂断」「结束」「再见」「停」或点「挂断」结束本次通话。自动通话没听清或约 30 秒没人说话也会回待机；手动连续呼叫允许空轮。循环有轮数上限。挂断停止本地跟读，不能撤回已提交的会话请求。取消「待机监听」会同时挂断自动通话，不影响独立手动呼叫。
 
-## 怎么用
+## 唤醒与隐私
 
-在会话里直接说人话就行：
+- `wakeEnabled` 必须为 JSON 布尔值，默认 `false`。`wakeWords` 默认 `小鲸、鲸鲸、鲸鱼娘、大肥鱼`，可在面板输入，失焦保存。中英文逗号、分号、顿号或换行分隔；去标点空白、去重，最多 16 个 2–16 字的名字，不接受挂断口令。名字删除后其内置近音也失效。自定义名字请自行加常见错字。
+- 按整句匹配，允许重复一次、少数招呼语和「在吗」，不做任意子串命中。内置部分近音如小京、晶晶、清清，家里有重名就换用长名字。电视或旁人也可能接通，声纹不作身份授权。
+- Web 插件后台用 FFmpeg 每 30 ms 判能量，约 0.51 秒静音断句，每段最多等 30 秒。只转写含人声、以静音结束的短片段（含前后缓冲不超过 6 秒）；测试和待机都只用本地 faster-whisper，不上传、不写入会话、识别人声列表或通话日志。识别用临时 WAV，结束后删除，崩溃可能残留。首次加载、重开麦和识别期间存在空档，不是低功耗硬件关键词检测。监听失败面板提示，约 10 秒后重试。
+- 手动录音、登记声纹、克隆录音、朗读、自检会暂停待机；通话占用设备时先挂断再录。开口打断基于能量检测，流式对讲会尝试保留插话供下一轮转写。外放回声可能被误当作插话，建议戴耳机。单麦不定位左右。
+- 选云耳后普通录音和接通后的录音（含插话）交给 `cloudAsrBaseUrl/audio/transcriptions`；选云嘴后朗读文字交给 `cloudBaseUrl/audio/speech`。即便全本机听说，接通后的转写也会进 DSH 和所选模型。请征求周围人的同意。
+- 默认目录 `~/.dsh-listen-speak/`：`settings.json` 含**明文 Key**，界面只显示是否配置，空 Key 不覆盖；`voice.log` 含通话文字和回复片段；声纹和克隆参考音也在本机。一般录音、插话和合成 WAV 留在系统临时目录下的 `dsh-listen-speak/`，可改 `workDir`。不要分享原始目录、日志或密钥。
 
-- 「听我说两句」→ 调 `ear_listen` 录默认 6 秒。
-- 「别用机器音，用你自己声音念一遍」→ `mouth_speak`，`engine=breeze`。
-- 「快一点，就用系统音」→ `mouth_speak`，`engine=system`。
-- 「先看看麦克风认到没有」→ `ear_devices`。
-- 「你听得见吗」→ `ear_health`。
+## 依赖与配置
 
-## 设置页
+设置文件优先于安装配置，再用默认值。面板即时保存；手工编辑请先备份，保留原字段，重新加载插件。示例（路径换成自己机器的）：
 
-**设置 → 插件 → 听与说** 的页面里有一张卡；左边的图标栏里也有一个「听」，点进去是同一套东西的整页版本（听和说分两栏）。
-
-- 一排状态灯：FFmpeg、faster-whisper、麦克风、播放器、Breeze、系统音色，带「刷新状态」。
-- 麦克风下拉（含「自动」）、录几秒、引擎下拉（Breeze / Windows）、音色下拉、语气一句话。
-- 一个输入框加「念出来」按钮，直接试听。
-- 「听我一句」按钮，录完把认出的字显示出来。
-
-### 听语气
-
-- 模型：emotion2vec_plus_base 的 ONNX 版（约 370MB），第一次用时自动下到 `~/.dsh-listen-speak/models/`
-- 输出 9 类：生气 / 嫌弃 / 害怕 / 开心 / 平静 / 说不上 / 难过 / 惊讶 / 听不出
-- 每句听完顺手算一遍，约 1 秒（CPU）；面板「已识别人声」里每句旁边带一个语气标签
-- 太长的只取最后 8 秒——语气看最近这一段更准
-- 限制：合成音、朗读腔、环境噪声都会让它偏向「平静」；它读的是声音，不是内容
-- **怎么用**：生气 → 提示模型回短、别硬顶，语速 0.95；难过 → 软一点，语速 0.9；害怕 → 先稳住，0.92；开心 → 松快，1.05；平静不加提示。提示做成一句话头拼在转写前面进对话，语速只对 CosyVoice 和云端生效（Breeze、系统音色不支持）。面板「已识别人声」里勾掉「让语气影响回话」就关。
-
-### 认人（声纹）
-
-- 模型：CAM++（3D-Speaker，中文 16k），27 MB，第一次用时自动从 `hf-mirror` 下到 `~/.dsh-listen-speak/models/`
-- 底：面板里写名字，录 8 秒；一个人最多留 5 条向量
-- 每句听完顺手算一遍声纹，跟库里比余弦；默认 0.35 以上算认识，第一名和第二名差不到 0.08 就标「像」并让你点一句确认，确认后把这条向量补进那个人
-- 小窗：最近 6 句的识别结果 + 疑问按钮；`测试` 那条路由可以拿一段 wav 试认
-- 限制：环境噪声、变声、离麦远近都会掉分；只认中文常用训练集里的音色；认不出就说「没认出来」，不硬猜
-
-### 云端（可选）
-
-任何 OpenAI 兼容的服务都行：
-
-- 嘴：`POST {cloudBaseUrl}/audio/speech`，字段 `model / input / voice / response_format=wav`
-- 耳：`POST {cloudAsrBaseUrl}/audio/transcriptions`，multipart `file + model`
-
-设置里填地址、Key、嘴模型、耳模型，引擎选「云端」、耳切成「云端」。Key 明文存在本机 `settings.json`，只发给你填的地址，插件不上报。
-
-没配 Key 时选云端会直接报一条中文错误，不会静默失败。
-
-### 音色
-
-三个嗓子：
-
-- **CosyVoice（快）**：本机 `D:\CosyVoice-src\CosyVoice-main`，0.5B，零样本克隆。一句 3 秒音频约 5 秒合成，显存 ~2G。
-- **Breeze**：自然，慢，吃满 7.9G 显存。
-- **Windows**：系统音色，最快，机器味。
-
-Windows 那边用系统装好的 SAPI 音色，这台机器上看到 4 个：慧慧桌面版、慧慧、瑶瑶、康康。为了看见后两个，插件会优先用 pwsh 7 而不是 Windows PowerShell 5.1。
-
-### 流式与打断
-
-- **说完就停**：录音时每 30 ms 算一次能量，先等开口，再等静音；停 1.2 秒就收，最长 15 秒。不用再猜该录几秒。
-- **听写**：默认走显卡（`asrDevice: cuda`）。7 秒的话，CPU 要 6.5 秒，显卡 0.45 秒；第一次要加载 16 秒，之后一直热着。Whisper 不再二次切段（录音那层已经掐过静音），13.8 秒的长句 0.83 秒转完。
-- **切句先念**：回复按句号、问号、分号切句（一句超过 60 字再按逗号断），第一句合成完就开始放，后面的句子里一边放一边合成。
-- **打断**：播放期间一直开着麦录，你开口超过 0.24 秒，播放立刻停，这半句留着接着转写，不用重复说。录音从头到尾都在，插话那一下的头几个字不会丢。回声大或者音箱开太响时可能误触，阈值在 `lib/recorder.js` 的 520。
-- **直接对话**：听 → 转文字 → 用 `sessionController.prompt` 发进会话 → 跟着 `follow` 的助手流，**出一句、合成一句、念一句**，不用等整轮跑完。推理过程不念，只念正文里的 `text-delta`。你插话就把后面剩下的停掉。
-- **状态灯**：「呼叫」旁边一个灯：待机 / 在听 / 在想 / 在说，超过 1 秒带秒数，鼠标悬停看具体在做什么（听你说、转写、等回答）。数据来自 `/listen-speak/api/status`，面板每 0.7 秒拉一次。
-- **对话发到哪个会话**：面板上有「对话发到」搜索框，模糊匹配会话标题（字按顺序出现就算），最多列 8 条。选过一次就记在 `settings.json` 的 `voiceSessionId` 里；留空仍是「自动」——挑最近动过的那个。
-
-
-### 克隆音色
-
-面板下面那块「克隆音色」：录一段 20 秒左右的干净人声，把它说的字逐字填进文字稿，起个名字存下来。之后音色下拉里就多一项，用那个声音念。
-
-要求不高但别糊弄：录音里不能有音乐、别人的声音、大回声；文字稿一个字都不能错——克隆靠它对齐音素。存好的参考音在 `~/.dsh-listen-speak/voices/`。
-
-页面上的改动写到 `~/.dsh-listen-speak/settings.json`，保存即生效。读写的优先级是：设置文件 > 补丁配置 > 自动探测的默认值。面板背后是四条只接受本机回环地址的接口：`/listen-speak/api/config`、`/listen`、`/speak`、`/health`。
-
-四个工具的名字和参数：
-
-| 工具 | 作用 | 主要参数 |
-| --- | --- | --- |
-| `ear_listen` | 录音 + 转文字 | `seconds`（1–60，默认 6）、`device`、`language` |
-| `mouth_speak` | 合成 + 播放 | `text`（必填）、`style`、`engine`（`breeze`/`system`）、`play` |
-| `ear_devices` | 列麦克风 | 无 |
-| `ear_health` | 自检 | 无 |
-
-录音文件名是 `listen-<时间戳>.wav`，合成的音频是 `speak-<时间戳>.wav`，默认放在系统的临时目录 `dsh-listen-speak/` 下；`workDir` 可以改。
-
-## 本机依赖
-
-插件不自带模型和运行时，需要机器上已经装好这三样：
-
-1. **FFmpeg**：录音用它的 dshow 输入。默认找 `D:\tools\ffmpeg\...\bin\ffmpeg.exe`，找不到就用 PATH 上的。
-2. **faster-whisper**：装在某个 Python 里，模型走 Hugging Face 缓存（默认 `E:\asr\models`，换国内镜像下载）。默认模型 `large-v3-turbo`。
-3. **Breeze TTS**：一份能跑 `python -m breeze_infer.api` 的源码目录和 `.venv`，模型目录也在里面。
-
-Windows 自带的 SAPI 音色作备用嗓子；播放走系统自带的 SoundPlayer，不需要额外组件。
-
-## 配置
-
-写在 profile 的 `cordis.patch.yml`，覆盖这一行的 `config`。所有字段都可省略：
-
-```yaml
-- id: listen-speak
-  name: 'dsh-listen-speak'
-  config:
-    ffmpegPath: 'D:\tools\ffmpeg\ffmpeg-master-latest-win64-gpl\bin\ffmpeg.exe'
-    asrPython: 'C:\Users\me\AppData\Local\Programs\Python\Python311\python.exe'
-    asrModel: large-v3-turbo
-    asrDevice: cpu            # cuda 也行，但要给 cudaDllDirs 指到 cuDNN/cuBLAS
-    modelDownloadRoot: 'E:\asr\models'
-    micDevice: ''             # 空 = 自动挑，跳过虚拟声卡
-    ttsEngine: breeze         # breeze | system
-    ttsDir: 'D:\breeze-tts'
-    ttsModel: 'D:\breeze-tts\models\breeze-tts-2'
-    ttsStyle: '一位声音清亮、语气温柔的年轻女性，语速偏慢，声音有点低。'
-    workDir: 'D:\tmp\listen-speak'
+```json
+{
+  "asrPython": "C:/Python311/python.exe",
+  "modelDownloadRoot": "C:/Voice/models",
+  "asrDevice": "cpu",
+  "ttsEngine": "system",
+  "wakeEnabled": false,
+  "wakeWords": "小鲸、鲸鲸、鲸鱼娘、大肥鱼"
+}
 ```
 
-## 已知边界
+- 本地耳朵：同一 Python 中装 `python -m pip install faster-whisper`，默认 `large-v3-turbo`、中文、CPU/int8。默认缓存 E:\asr\models，首次从 hf-mirror.com 下载约 1.5 GB。CUDA 需正确的 cuDNN/cuBLAS 及显存，必要时设置 `cudaDllDirs`。普通 `ear_listen` 不指定秒数时静音约 1.2 秒收，最长 15 秒；指定秒数可固定录音。`ear_chat` 默认静音 0.6 秒、最长 20 秒。
+- 本地可选分析：同一环境装 `python -m pip install numpy soundfile sherpa-onnx onnxruntime`，首次用时从 hf-mirror 下载模型到插件数据目录的 `models/`。CAM++ 约 27 MB，登记约 8 秒，按余弦相似度比对（`speakerAccept` 0.35、`speakerMargin` 0.08），疑似时面板可确认补样。emotion2vec 约 370 MB，估计语气而非理解语义。噪音、合成音、距离会影响结果。`recognizeVoices`、`recognizeEmotion` 默认开，不需要可分别设 `false`。面板「让语气影响回话」对应 `toneAdapt`，默认开，流式对讲会按情绪加文字提示，部分引擎同步调整语速（难过 0.9、害怕 0.92、生气 0.95、开心 1.05）。
+- `mouth_speak` 四种引擎：`system` 用 Windows SAPI，播放用 PowerShell SoundPlayer；`sovits` 实为 CosyVoice，需自行准备兼容的 `feiyu_server.py`、环境和模型（`cosyDir`、`cosyPython`，默认端口 9880），**包中不含该服务**；`breeze` 需能在 `ttsDir` 用 `ttsPython` 运行 `python -m breeze_infer.api` 和 `ttsModel`，默认端口 7860，较吃显存；`cloud` 用 OpenAI 兼容接口。仅 CosyVoice 和云端接受语速联动。克隆需经授权的约 20 秒清晰录音和逐字稿，仅支持相应本地服务。
+- 面板「云端」填可信地址（默认 `https://api.openai.com/v1`）、Key 和模型，嘴可用 `gpt-4o-mini-tts`，耳可用 `whisper-1`。耳朵 `asrProvider` 默认 `local`，可切 `cloud`；云耳默认沿用云嘴地址和 Key，支持 `cloudAsrBaseUrl`、`cloudAsrKey` 单独配置。
 
-- **慢**：Breeze 在这台 8 GB 显存的 3070 上大约是实时的 5–7 倍耗时，一句十来字要 10–20 秒。想快就用 `engine=system`。
-- **不能同时用显卡**：Breeze 服务常驻会占满显存，所以 `asrDevice` 默认是 `cpu`。麦克风只有一个时，分辨左右、远近做不了——那要两只麦克风。
-- **只认音色、认人、听语气还没做**，接口留着，后面单独加。
-- **录音是固定时长**，不是“你说完就停”。说长句就把 `seconds` 调大。
-- 麦克风和音箱是独占资源，四个工具串行跑，不会互相打断。
+## 本机接口与排查
 
+`/listen-speak/api/` 下有 `config`、`status`、`health`、`listen`、`speak`、`wake-test`、`converse-stream`、`converse-stream/stop`、会话、克隆和声纹等路由。仅供本机使用，POST 发 JSON。`status` 返回 `state`、`detail`、`inCall`、`wakeEnabled`、`wakeError`。不需要新增工具。
+
+若无法接通，先关待机，验证「听我一句」「念出来」、选定会话和手动呼叫，再测单独称呼。仅云端听写成功不能说明本机 Whisper 可用。要回退，先关闭监听、挂断，备份设置，再从插件管理切回上一版本。反馈 QQ 群 **528109591**。

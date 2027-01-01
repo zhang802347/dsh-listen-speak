@@ -2,7 +2,8 @@
  * 冒烟测试：不经过 DSH，直接跑插件里的模块。
  *   node test/smoke.mjs [--with-tts] [--record]
  */
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { resolveConfig } from '../lib/config.js';
@@ -12,9 +13,12 @@ import { BreezeTts } from '../lib/tts.js';
 import { pcmToWav } from '../lib/wav.js';
 import { synthesizeSystem, listSystemVoices } from '../lib/sapi.js';
 import { apply, inject } from '../index.js';
+import { matchWake } from '../lib/wake.js';
 
 const args = new Set(process.argv.slice(2));
-const cfg = resolveConfig({});
+const workDir = mkdtempSync(join(tmpdir(), 'listen-smoke-'));
+process.on('exit', () => rmSync(workDir, { recursive: true, force: true }));
+const cfg = resolveConfig({ workDir });
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok, detail });
@@ -40,8 +44,8 @@ check('asr python 存在', existsSync(cfg.asrPython), cfg.asrPython);
     tools: { register: (definition) => (registered.push(definition), () => {}) },
     effect: () => {},
   };
-  apply(fakeCtx, {});
-  check('apply 注册四个工具', registered.length === 4, registered.map((d) => d.name).join(', '));
+  apply(fakeCtx, { workDir, settingsFile: join(workDir, 'settings.json') });
+  check('apply 注册五个工具', registered.length === 5, registered.map((d) => d.name).join(', '));
   const shapeOk = registered.every(
     (d) => d.name && d.description && d.parameters?.type === 'object' && typeof d.output?.render === 'function',
   );
@@ -56,11 +60,19 @@ const fallback = pickDefaultMicrophone(devices.names, cfg.virtualMicKeywords);
 check('挑出默认麦克风', Boolean(fallback), fallback ?? '');
 
 // 3. 转写
-const sample = 'C:\\Users\\zf303\\.dsh\\worlds\\default\\room\\tmp\\ears-test\\tts-long.wav';
+const sample = join(workDir, 'sample.wav');
+await synthesizeSystem({ powershell: 'powershell.exe', text: '请仔细听，我的耳朵听见了，我们明天还是在老地方见面。', out: sample, voice: cfg.sapiVoice });
 if (existsSync(sample)) {
   const asr = new AsrWorker(cfg);
   const started = Date.now();
   const result = await asr.transcribe({ wav: sample });
+  if (args.has('--wake')) {
+    for (const text of ['小鲸', '鲸鲸', '鲸鱼娘', '大肥鱼', '今天吃什么']) {
+      await synthesizeSystem({ powershell: 'powershell.exe', text, out: sample, voice: cfg.sapiVoice });
+      const heard = await asr.transcribe({ wav: sample });
+      check(`唤醒匹配 ${text}`, matchWake(heard.text) === (text !== '今天吃什么'), heard.text);
+    }
+  }
   asr.stop();
   check(
     'whisper 转写',

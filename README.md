@@ -1,123 +1,32 @@
-# 听与说 · dsh-listen-speak
+# 听与说 · dsh-listen-speak 1.4.0
 
-给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 agent 装耳朵和嘴。
+Windows 上给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 接上麦克风和音箱。点「呼叫」直接聊，或开启**待机监听**，喊一声「鲸鱼娘」，听到短音后再说问题。
 
-不是角色扮演的语音皮肤：麦克风真的进，音箱真的出，中间接的是你自己的会话。
+## 从零开始
 
-- **听**：麦克风 → 说完就停 → Whisper 转文字（本机显卡，或云端）
-- **说**：文字 → CosyVoice / Breeze / 云端 TTS / Windows 音色，边生成边念
-- **对讲**：点「呼叫」，说完就答，答完接着听；你一开口就能打断；点「挂断」收
-- **认人**：录 8 秒存声纹，之后知道说话的是谁；像两个人的会反问你一句，确认后记住
-- **听语气**：每句顺手判一下生气/开心/难过/平静（emotion2vec，约 370MB，本机跑），还会影响回话长短和语速；面板能关
-- **克隆**：一段 20 秒的干净录音 + 逐字稿，存成自己的音色
+1. 准备 Windows、Node.js ≥22、带 Web 面板的 DSH、能录音的 DirectShow 麦克风、支持 dshow 的 FFmpeg（放进 PATH）和 Windows PowerShell。给桌面应用麦克风权限。建议戴耳机。
+2. DSH → 设置 → 插件 → 添加插件，填 `dsh-listen-speak@1.4.0`，或填解压后的插件目录绝对路径。确认启用。源码目录可运行 `powershell -ExecutionPolicy Bypass -File install.ps1` 辅助检查，这不是模型安装器。
+3. 本机听写与待机需要 Python（建议 3.11）和 `python -m pip install faster-whisper`。确认插件使用同一 Python。首次听写会下载 `large-v3-turbo`（约 1.5 GB，默认 hf-mirror.com，缓存 E:\asr\models）。没有 E 盘请先设置 `modelDownloadRoot` 为可写目录，详见[配置与依赖](docs/DETAIL.md)。默认 CPU/int8；CUDA 需自行配置依赖。
+4. 打开侧栏「听」或设置 → 插件 → 听与说。先选 **Windows 系统音色**（需装中文语音），点「念出来」「听我一句」分别验证。新会话可调 `ear_health` 查看各引擎检查；未装可选引擎也可能报缺项。选好「对话发到」的会话，不选会自动用最近活跃的会话。
 
-## 三种用法，按省事排
+## 喊名字接通
 
-| 方式 | 要装什么 | 一句话 |
-| --- | --- | --- |
-| **云端 Key** | 一个 OpenAI 兼容的 Key | 什么都不用下，最快 |
-| **系统音色** | 无 | 机器味，但零依赖、零延迟 |
-| **本机 CosyVoice** | 约 13 G 模型 + 6 G 环境 | 免费、快、能克隆，装起来最费事 |
+- **默认关闭**。先点「测试唤醒词」，在 8 秒内单独喊一次，不发送消息。勾选「待机监听」即生效；关面板仍在听，Web 插件重启后会恢复。无 Web 服务的工具实例不自动开麦。
+- 默认 `小鲸、鲸鲸、鲸鱼娘、大肥鱼`，输入框内可改，失焦保存。建议选家里不常说的三四字名字。只认完整呼唤（也可说「嘿，小鲸，在吗」），内置少量近音；**不要把问题和名字连在一句里**。
+- 听见短音、状态变为「在听」后再提问。转写发进所选会话，正文按句念出，之后继续听。可开口打断，或单独说「挂断」「结束」「再见」「停」，也可点「挂断」。自动通话没听清或约 30 秒无人说话会回待机。**挂断不是关闭监听**；取消勾选才停待机并结束自动接通的通话。手动呼叫仍独立可用。
+- 待机和测试始终只用本机 Whisper，不上传、不进声纹/情绪库、不记入通话日志。识别时创建临时 WAV，完成后删除；程序异常退出可能残留。不是硬件唤醒：有模型冷启动、CPU/显存开销和切段/转写空档，噪音、电视、同名呼喊可能漏唤或误唤。**不是身份验证**，请选权限合适的会话，征得周围人同意。
 
-三种可以随时在面板里切。[本机 Breeze](#本机-breeze可选) 还有一档更自然但很慢的。
+## 听与说的选择
 
-## 装
+- 耳朵默认本机，也可在「云端」选择兼容 OpenAI 的 `/audio/transcriptions`（如 `whisper-1`），此时普通录音和接通后的语音会上传。仅用云耳手动呼叫可不装 Whisper，待机仍要装。
+- 四种嗓子：Windows SAPI (`system`)、本机 CosyVoice (`sovits`)、本机 Breeze (`breeze`，代码默认，另装模型)、云端 (`cloud`，兼容 `/audio/speech`，如 `gpt-4o-mini-tts`)。云端合成会发送朗读文字。地址可填 `https://api.openai.com/v1`，只用可信服务。Key 留空不改，**明文保存在本机**。
+- 本机 CAM++ 声纹比对，面板录约 8 秒登记；emotion2vec 估计语气，可关闭「让语气影响回话」。语气提示影响回答，语速仅 CosyVoice 和云端支持。克隆音色用经授权的干净录音和准确逐字稿。
+- 一只麦不分左右。播放打断靠能量阈值，不是回声消除。通话录音和合成文件可能保留在临时目录，通话日志含文字。不要公开设置、声纹、录音或原始日志。
 
-1. 插件目录放到任意位置，记下绝对路径。
-2. DSH → 设置 → 插件 → **添加插件** → 填目录路径（本地安装）。
-3. 回插件列表确认它已启用，开一个新会话跑 `ear_health`。
+## 工具和测试
 
-命令行自检（不下载任何东西，只查缺什么）：
+`ear_devices` 列麦克风；`ear_health` 自检；`ear_listen` 听一句或录固定秒数；`ear_chat` 等一句（静音 0.6 秒收）；`mouth_speak` 朗读。待机开关只在面板设置，不新增工具。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
-```
+源码仓库运行 `node --test test/wake.mjs`（模拟，不开麦）；`npm test` 另测设备、SAPI、Whisper；`npm test -- --wake` 增加合成称呼测试。实际效果请在本机用「测试唤醒词」确认。
 
-## 云端 Key（最省事）
-
-面板「云端」那一块，填：
-
-- **地址**：`https://api.openai.com/v1`，或任何兼容的转发地址
-- **Key**：`sk-…`（明文存在本机 `~/.dsh-listen-speak/settings.json`，只发给你填的地址）
-- **嘴模型**：`gpt-4o-mini-tts` 之类
-- **耳**：切成「云端」，模型填 `whisper-1` 之类
-
-然后引擎选「云端」。Key 留空保存＝不改。
-
-## 本机听写（推荐配合云端或 CosyVoice）
-
-```powershell
-python -m pip install faster-whisper
-```
-
-第一次听写会自动从 `hf-mirror.com` 拉 `large-v3-turbo`（约 1.5 G），默认放 `E:\asr\models`。
-显卡可用就走 `cuda`（7 秒的话 0.45 秒转完），不行会自动退回 CPU。
-
-## 本机 CosyVoice（可选，快嘴 + 克隆）
-
-比 Breeze 省显存、快 5 倍，模型 0.5B：
-
-```powershell
-git clone https://github.com/FunAudioLLM/CosyVoice.git D:\CosyVoice-src\CosyVoice-main
-# 子模块 Matcha-TTS 也要
-cd D:\CosyVoice-src\CosyVoice-main
-python -m venv .venv
-.\.venv\Scripts\pip install torch==2.3.1+cu121 torchaudio==2.3.1+cu121 --index-url https://download.pytorch.org/whl/cu121
-.\.venv\Scripts\pip install -r requirements.txt
-```
-
-模型用 [FeiyuVoice 发布包](https://huggingface.co/) 里的 `models/Fun-CosyVoice3-0.5B-2512` + `feiyu_cute_F6_0040.pt`，放到
-`D:\FeiyuVoice\models\FeiyuVoice-CosyVoice3\`，插件自带 `feiyu_server.py` 会起在 9880。
-
-> Feiyu 音色包是研究/非商用授权，二次分发前先看原仓库的许可。
-
-## 本机 Breeze（可选）
-
-约 7.9 G 显存、一句十几秒。装法见 `docs/DETAIL.md`。适合「不在意慢，只要自然」。
-
-## 面板
-
-- 左边图标栏「听」，或设置 → 插件 → 听与说
-- 一排状态灯：FFmpeg / faster-whisper / 麦克风 / 播放器 / 合成服务 / 系统音色
-- 呼叫 / 挂断、实时状态灯（待机·在听·在想·在说）
-- 麦克风、录几秒、引擎、音色、语气
-- 对话发到哪个会话（模糊搜索）
-- 克隆音色、云端 Key
-
-## 工具
-
-| 工具 | 干什么 |
-| --- | --- |
-| `ear_listen` | 听一段（说完就停），转文字 |
-| `ear_chat` | 对话用的听：静下来 0.6 秒就交卷，适合一轮一轮聊 |
-| `mouth_speak` | 念一段，`engine=sovits/breeze/cloud/system` |
-| `ear_devices` | 列麦克风 |
-| `ear_health` | 自检 |
-
-## 速度（RTX 3070 实测）
-
-| 环节 | 时间 |
-| --- | --- |
-| 说完判定 | 1.2 秒静音 |
-| 听写（CUDA） | 0.45 秒 / 7 秒音频 |
-| 合成（CosyVoice） | 约 1.5 倍实时 |
-| 合成（云端） | 通常 1 秒内 |
-| 整趟对讲 | 6 ~ 9 秒开口 |
-
-## 边界
-
-- 本机听写和 CosyVoice 各吃约 2 G 显存，8 G 卡刚好
-- 打断时你头几个字也会留下（播放期间一直录着），不会丢
-- 说话中间停顿超过 1.2 秒会被当成说完
-- 不分左右、不认人、不听语气：都还没做
-- Key 明文落盘；不要把它放进公开仓库
-
-## 许可
-
-代码采用 MIT + NO CLAUDE License（MITNC-1.0），见 `LICENSE`。模型和音色各有各的许可，跟本插件分开。
-
-## 反馈
-
-QQ 群 **528109591**。报 bug 带上：版本号、系统/显卡、卡在哪一步；通话日志在 `~/.dsh-listen-speak/voice.log`。
-
-每次更新的说明见 [CHANGELOG.md](CHANGELOG.md)，插件面板里也能直接看。
+[详细说明](docs/DETAIL.md) · [更新记录](CHANGELOG.md) · [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。模型、音色另受各自许可限制。反馈 QQ 群 **528109591**，请附版本、系统和脱敏后的报错。

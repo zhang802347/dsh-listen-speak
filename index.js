@@ -7,7 +7,7 @@
  *   mouth_speak  把一句话合成语音，从音箱放出来
  *   ear_health   自检：FFmpeg / Python / 模型 / 语音服务
  *
- * 设置面板（client.js）挂在「设置 → 插件 → 听与说」的页面里，通过下面四条
+ * 设置面板（client.js）挂在「设置 → 插件 → 听与说」的页面里，通过下面的
  * 本机路由读写同一套能力；面板改的值落到 ~/.dsh-listen-speak/settings.json。
  */
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ListeningEngine } from './lib/engine.js';
+import { hangup, matchWake } from './lib/wake.js';
 import { toneSpeed, withToneHint } from './lib/tone.js';
 
 export const name = 'listen-speak';
@@ -76,7 +77,7 @@ function logVoice(settingsFile, event, extra = {}) {
  * 一轮语音问答：把话发进会话，跟着助手流边出字边念，直到这一轮收口。
  * @returns {{reply: string, interrupted: boolean, seconds: number, voice: string}}
  */
-async function streamVoiceTurn({ controller, engine, sessionId, text, options }) {
+async function streamVoiceTurn({ controller, engine, sessionId, text, options, signal }) {
   const tone = engine.config.toneAdapt !== false ? options.tone || null : null;
   const speaker = await engine.openStreamSpeaker({
     engine: asString(options.engine) || undefined,
@@ -88,11 +89,15 @@ async function streamVoiceTurn({ controller, engine, sessionId, text, options })
   const promptText = withToneHint(text, tone);
 
   const abort = new AbortController();
+  const cancel = () => { abort.abort(); speaker.stop(); };
+  signal.addEventListener('abort', cancel, { once: true });
   const watchdog = setTimeout(() => abort.abort(), 300_000);
   let reply = '';
   let buffer = '';
+  let pending, tick;
 
   try {
+    signal.throwIfAborted();
     const iterator = controller.follow(
       {
         address: { kind: 'session', sessionId },
@@ -111,23 +116,25 @@ async function streamVoiceTurn({ controller, engine, sessionId, text, options })
         content: [{ type: 'text', text: promptText }],
         clientTimeZone: 'Asia/Shanghai',
       },
-      AbortSignal.timeout(20_000),
+      AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]),
     );
     engine.setStatus('thinking', '等回答');
 
     // follow 是长连接，一轮结束它也不会自己断；靠「助手消息落定」和
     // 「会话不再 running」两条判断收工，后面那条每 2 秒看一次。
     const startedLoop = Date.now();
-    let pending = iterator.next();
-    while (true) {
+    pending = iterator.next();
+    while (!abort.signal.aborted) {
       const raced = await Promise.race([
         pending.then((value) => ({ kind: 'frame', value })),
-        new Promise((resolve) => setTimeout(() => resolve({ kind: 'tick' }), 2_000)),
+        new Promise((resolve) => { tick = setTimeout(() => resolve({ kind: 'tick' }), 2_000); }),
       ]);
+      clearTimeout(tick);
+      if (abort.signal.aborted) break;
 
       if (raced.kind === 'tick') {
         const state = await controller
-          .state({ sessionId }, AbortSignal.timeout(10_000))
+          .state({ sessionId }, AbortSignal.any([abort.signal, AbortSignal.timeout(10_000)]))
           .catch(() => ({ running: false }));
         const quiet = reply.trim() !== '' || Date.now() - startedLoop > 12_000;
         if (!state.running && quiet) break;
@@ -136,8 +143,6 @@ async function streamVoiceTurn({ controller, engine, sessionId, text, options })
 
       const { value: frame, done } = raced.value;
       if (done) break;
-      pending = iterator.next();
-
       if (abort.signal.aborted) break;
       if (frame?.type === 'assistant-stream' && frame.frame?.type === 'chunk') {
         const chunk = frame.frame.chunk || {};
@@ -153,17 +158,24 @@ async function streamVoiceTurn({ controller, engine, sessionId, text, options })
       if (frame?.type === 'assistant-stream' && frame.frame?.type === 'end' && reply.trim() !== '') {
         break;
       }
+      pending = iterator.next();
     }
-    abort.abort();
-    pending?.catch?.(() => {});
   } catch (error) {
-    if (!abort.signal.aborted) throw error;
+    if (!abort.signal.aborted || signal.aborted) {
+      speaker.stop();
+      await speaker.end().catch(() => {});
+      signal.removeEventListener('abort', cancel);
+      throw error;
+    }
   } finally {
+    pending?.catch?.(() => {});
+    abort.abort();
+    clearTimeout(tick);
     clearTimeout(watchdog);
   }
 
   if (buffer.trim()) speaker.say(buffer);
-  const spoken = await speaker.end();
+  const spoken = await speaker.end().finally(() => signal.removeEventListener('abort', cancel));
   return {
     reply: reply.trim() || buffer.trim(),
     interrupted: spoken.interrupted,
@@ -514,6 +526,11 @@ export function apply(ctx, config) {
       res.end(JSON.stringify(body));
     };
     const guard = (req, res) => {
+      if (req.method === 'POST' && (req.headers?.['sec-fetch-site'] === 'cross-site' ||
+          !/^application\/json(?:;|$)/i.test(req.headers?.['content-type'] || ''))) {
+        send(res, 403, { error: '只接受本机 JSON 请求。' });
+        return false;
+      }
       if (isLoopback(req.socket)) return true;
       send(res, 403, { error: '只接受本机请求。' });
       return false;
@@ -522,7 +539,107 @@ export function apply(ctx, config) {
       send(res, 400, { error: String(error?.message ?? error) });
     };
 
+    const converse = (body, automatic = false) => engine.withCall(automatic, async call => {
+      const controller = ctx.get?.('sessionController');
+      if (!controller) throw new Error('没有 sessionController，接不进会话。');
+
+      const loop = body.loop === true;
+      const provided = asString(body.text);
+      const sessionId =
+        asString(body.sessionId) || engine.config.voiceSessionId || (await pickSession(controller));
+      if (!sessionId) throw new Error('找不到可以说话的会话。');
+
+      call.signal.throwIfAborted();
+      if (automatic) await engine.acknowledge(call.signal);
+      const idleSeconds = asNumber(body.idleSeconds, loop ? 30 : undefined);
+      const turns = [];
+      let endedBy = '';
+      for (let index = 0; ; index += 1) {
+        if (index > 60) {
+          endedBy = '轮次太多';
+          break;
+        }
+        const heard =
+          index === 0 && provided
+            ? { text: provided, hint: '', reason: 'provided' }
+            : await engine.listen({
+                untilSilence: true,
+                seconds: loop ? idleSeconds : body.seconds,
+                device: asString(body.device),
+                language: asString(body.language),
+              }, call);
+        if (call.signal.aborted) { endedBy = '你挂断了'; break; }
+        if (loop && matchWake(heard.text, engine.config.wakeWords)) continue;
+
+        logVoice(engine.settingsFile, 'listen', {
+          turn: index + 1,
+          reason: heard.reason || '',
+          text: heard.text || '',
+          seconds: heard.seconds,
+        });
+
+        if (!heard.text) {
+          if (heard.reason === 'aborted') {
+            endedBy = '你挂断了';
+            break;
+          }
+          // 没听到话不算挂断：继续等下一个人开口，直到他挂或说停。
+          if (automatic) { endedBy = '没听清，回到待机'; break; }
+          turns.push({ spoken: false, reason: heard.hint || '没听清', retry: true });
+          if (!loop) {
+            endedBy = heard.reason === 'max' ? `${idleSeconds} 秒没人说话` : heard.hint || '没听见';
+            break;
+          }
+          continue;
+        }
+
+        if (hangup(heard.text)) {
+          endedBy = '你说停';
+          turns.push({ spoken: false, reason: endedBy });
+          break;
+        }
+
+        const result = await streamVoiceTurn({
+          signal: call.signal,
+          controller,
+          engine,
+          sessionId,
+          text: heard.text,
+          options: { ...body, tone: heard.voice?.emotion || null },
+        });
+        turns.push({ spoken: true, transcript: heard.text, ...result });
+        logVoice(engine.settingsFile, 'answer', {
+          turn: index + 1,
+          reply: result.reply.slice(0, 200),
+          interrupted: result.interrupted,
+        });
+
+        if (!loop) break;
+        if (call.signal.aborted) {
+          endedBy = '你挂断了';
+          break;
+        }
+      }
+
+      const last = turns[turns.length - 1] || {};
+      logVoice(engine.settingsFile, 'hangup', { endedBy, turns: turns.length });
+      return {
+        spoken: turns.some((turn) => turn.spoken),
+        turns,
+        endedBy,
+        ...last,
+      };
+    });
+
     const routes = [
+      {
+        name: 'listen-speak-wake-test', kind: 'exact', path: '/listen-speak/api/wake-test',
+        handler: async (req, res) => {
+          if (!guard(req, res)) return;
+          if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
+          try { send(res, 200, await engine.testWake()); } catch (error) { fail(res, error); }
+        },
+      },
       {
         name: 'listen-speak-config',
         kind: 'exact',
@@ -531,7 +648,7 @@ export function apply(ctx, config) {
           if (!guard(req, res)) return;
           if (req.method === 'GET') {
             try {
-              const devices = await engine.devices();
+              const devices = await engine.devices().catch(() => ({ devices: [], default: '' }));
               const voices = await engine.voices();
               send(res, 200, {
                 settings: engine.settingsSnapshot(),
@@ -729,97 +846,7 @@ export function apply(ctx, config) {
           if (req.method !== 'POST') return send(res, 405, { error: 'method not allowed' });
           try {
             const body = await readJson(req);
-            const controller = ctx.get?.('sessionController');
-            if (!controller) return send(res, 500, { error: '没有 sessionController，接不进会话。' });
-
-            const loop = body.loop === true;
-            const provided = asString(body.text);
-            const sessionId =
-              asString(body.sessionId) || engine.config.voiceSessionId || (await pickSession(controller));
-            if (!sessionId) return send(res, 500, { error: '找不到可以说话的会话。' });
-
-            engine.resetVoiceStop();
-            const idleSeconds = asNumber(body.idleSeconds, loop ? 30 : undefined);
-            const turns = [];
-            let emptyRounds = 0;
-            let endedBy = '';
-            for (let index = 0; ; index += 1) {
-              if (index > 60) {
-                endedBy = '轮次太多';
-                break;
-              }
-              const heard =
-                index === 0 && provided
-                  ? { text: provided, hint: '', reason: 'provided' }
-                  : await engine.listen({
-                      untilSilence: true,
-                      seconds: loop ? idleSeconds : body.seconds,
-                      device: asString(body.device),
-                      language: asString(body.language),
-                    });
-
-              logVoice(engine.settingsFile, 'listen', {
-                turn: index + 1,
-                reason: heard.reason || '',
-                text: heard.text || '',
-                seconds: heard.seconds,
-              });
-
-              if (!heard.text) {
-                if (heard.reason === 'aborted') {
-                  endedBy = '你挂断了';
-                  break;
-                }
-                // 没听到话不算挂断：继续等下一个人开口，直到他挂或说停。
-                emptyRounds += 1;
-                turns.push({ spoken: false, reason: heard.hint || '没听清', retry: true });
-                if (!loop) {
-                  endedBy = heard.reason === 'max' ? `${idleSeconds} 秒没人说话` : heard.hint || '没听见';
-                  break;
-                }
-                if (engine.voiceStopRequested) {
-                  endedBy = '你挂断了';
-                  break;
-                }
-                continue;
-              }
-              emptyRounds = 0;
-
-              if (/^(停|停下|停一下|停吧|别说了|不说了)[。！!]?$/.test(heard.text.trim())) {
-                endedBy = '你说停';
-                turns.push({ spoken: false, reason: endedBy });
-                break;
-              }
-
-              const result = await streamVoiceTurn({
-                controller,
-                engine,
-                sessionId,
-                text: heard.text,
-                options: { ...body, tone: heard.voice?.emotion || null },
-              });
-              turns.push({ spoken: true, transcript: heard.text, ...result });
-              logVoice(engine.settingsFile, 'answer', {
-                turn: index + 1,
-                reply: result.reply.slice(0, 200),
-                interrupted: result.interrupted,
-              });
-
-              if (!loop) break;
-              if (engine.voiceStopRequested) {
-                endedBy = '你挂断了';
-                break;
-              }
-            }
-
-            const last = turns[turns.length - 1] || {};
-            logVoice(engine.settingsFile, 'hangup', { endedBy, turns: turns.length });
-            send(res, 200, {
-              spoken: turns.some((turn) => turn.spoken),
-              turns,
-              endedBy,
-              ...last,
-            });
+            send(res, 200, await converse(body));
           } catch (error) {
             fail(res, error);
           }
@@ -1078,5 +1105,10 @@ export function apply(ctx, config) {
         scope.effect(() => dispose, `listen-speak.route(${route.path})`);
       }
     }
+    engine.bindWake(() => converse({ loop: true, voiceId: engine.config.ttsVoiceId }, true));
+    scope.effect?.(() => () => {
+      engine.bindWake(null);
+      engine.requestVoiceStop();
+    }, 'listen-speak.wake()');
   });
 }
